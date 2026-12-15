@@ -1,0 +1,210 @@
+<!--
+  PyRover Akademi — Supabase "Confirm signup" E-posta Şablonu
+  Kurulum:
+  1. Supabase Dashboard -> Authentication -> Email Templates -> "Confirm signup" sekmesini açın.
+  2. Subject (Konu) alanına şunu yazın:
+     PyRover Akademi — Pilot Hesabını Doğrula
+  3. Message Body (HTML) alanına aşağıdaki <!DOCTYPE html> ... </html> kodunu yapıştırıp Save'e basın.
+  4. (İsteğe bağlı) Authentication -> URL Configuration bölümünde:
+     - Site URL: uygulamanızın canlı adresi (ör. https://<kullanici-adin>.github.io/<depo-adin>/)
+     - Redirect URLs: uygulamanızın canlı adresi + AI Studio önizleme adresi
+-->
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PyRover Akademi — Hesap Doğrulama</title>
+  </head>
+  <body
+    style="
+      margin: 0;
+      padding: 0;
+      background-color: #f4f6f9;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a;
+    "
+  >
+    <table
+      role="presentation"
+      width="100%"
+      cellspacing="0"
+      cellpadding="0"
+      style="background-color: #f4f6f9; padding: 32px 16px;"
+    >
+      <tr>
+        <td align="center">
+          <table
+            role="presentation"
+            width="100%"
+            cellspacing="0"
+            cellpadding="0"
+            style="
+              max-width: 540px;
+              background-color: #ffffff;
+              border: 1px solid #e2e8f0;
+              border-radius: 16px;
+              overflow: hidden;
+            "
+          >
+            <!-- Oyun Başlık Bandı -->
+            <tr>
+              <td
+                style="
+                  background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%);
+                  padding: 28px 32px;
+                  text-align: left;
+                "
+              >
+                <div
+                  style="
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 1.4px;
+                    text-transform: uppercase;
+                    color: #93c5fd;
+                    margin-bottom: 6px;
+                  "
+                >
+                  GÖREV KONTROL MERKEZİ · PYTHON KODLAMA LAB
+                </div>
+                <div
+                  style="
+                    font-size: 24px;
+                    font-weight: 800;
+                    color: #ffffff;
+                    letter-spacing: -0.3px;
+                  "
+                >
+                  PyRover Akademi
+                </div>
+              </td>
+            </tr>
+
+            <!-- Ana Mesaj -->
+            <tr>
+              <td style="padding: 32px;">
+                <h1
+                  style="
+                    margin: 0 0 12px 0;
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: #0f172a;
+                  "
+                >
+                  Hoş geldin, yeni PyRover Pilotu!
+                </h1>
+
+                <p
+                  style="
+                    margin: 0 0 20px 0;
+                    font-size: 14px;
+                    line-height: 1.65;
+                    color: #475569;
+                  "
+                >
+                  3D robotik laboratuvardaki Python görevlerini, kazandığın başarı
+                  rozetlerini ve ortak öğrenci puan tablosundaki sıralamanı kaydetmek
+                  için hesabını doğrulaman gerekiyor.
+                </p>
+
+                <!-- Ana Doğrulama Düğmesi -->
+                <table
+                  role="presentation"
+                  cellspacing="0"
+                  cellpadding="0"
+                  style="margin: 24px 0;"
+                >
+                  <tr>
+                    <td
+                      align="center"
+                      style="border-radius: 10px; background-color: #2563eb;"
+                    >
+                      <a
+                        href="{{ .ConfirmationURL }}"
+                        target="_blank"
+                        style="
+                          display: inline-block;
+                          padding: 13px 26px;
+                          font-size: 14px;
+                          font-weight: 700;
+                          color: #ffffff;
+                          text-decoration: none;
+                          border-radius: 10px;
+                        "
+                      >
+                        Hesabımı Doğrula ve Göreve Başla
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <!-- 6 Haneli Oyun İçi Doğrulama Kodu Kutusu -->
+                <div
+                  style="
+                    background-color: #f8fafc;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 12px;
+                    padding: 18px 20px;
+                    margin: 24px 0;
+                    text-align: center;
+                  "
+                >
+                  <div
+                    style="
+                      font-size: 12px;
+                      font-weight: 600;
+                      color: #64748b;
+                      margin-bottom: 8px;
+                    "
+                  >
+                    Bağlantı yerine oyun içindeki doğrulama kodunu da girebilirsin:
+                  </div>
+                  <div
+                    style="
+                      font-family: 'Courier New', Courier, monospace;
+                      font-size: 28px;
+                      font-weight: 800;
+                      letter-spacing: 6px;
+                      color: #1d4ed8;
+                    "
+                  >
+                    {{ .Token }}
+                  </div>
+                </div>
+
+                <p
+                  style="
+                    margin: 0;
+                    font-size: 12px;
+                    line-height: 1.6;
+                    color: #64748b;
+                  "
+                >
+                  Bu kaydı sen oluşturmadıysan bu e-postayı güvenle görmezden
+                  gelebilirsin. Rover'ın laboratuvarda seni bekliyor!
+                </p>
+              </td>
+            </tr>
+
+            <!-- Alt Bilgi -->
+            <tr>
+              <td
+                style="
+                  background-color: #f8fafc;
+                  border-top: 1px solid #e2e8f0;
+                  padding: 16px 32px;
+                  font-size: 11px;
+                  color: #94a3b8;
+                  text-align: center;
+                "
+              >
+                PyRover Akademi — Lise Python Programlama ve 3D Robotik Eğitim Oyunu
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

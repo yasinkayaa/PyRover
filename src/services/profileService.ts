@@ -149,11 +149,110 @@ export function computeBadgeXpBonus(badgeIds: string[]): number {
   return badgeIds.reduce((sum, id) => sum + (BADGE_MAP[id]?.xpBonus ?? 0), 0);
 }
 
+function getEmailRedirectUrl(): string {
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+export interface AuthCallbackOutcome {
+  verified: boolean;
+  errorMessage: string | null;
+}
+
+export async function handleAuthRedirectCallback(): Promise<AuthCallbackOutcome> {
+  if (!supabase || typeof window === 'undefined') {
+    return { verified: false, errorMessage: null };
+  }
+
+  const searchParams = new URLSearchParams(window.location.search);
+  const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+  const hashParams = new URLSearchParams(rawHash);
+
+  const errorCode = searchParams.get('error_code') ?? hashParams.get('error_code');
+  const errorDesc =
+    searchParams.get('error_description') ??
+    hashParams.get('error_description') ??
+    searchParams.get('error') ??
+    hashParams.get('error');
+
+  const cleanUrl = () => {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  };
+
+  if (errorCode || errorDesc) {
+    cleanUrl();
+    const combined = `${errorCode ?? ''} ${errorDesc ?? ''}`.toLowerCase();
+    if (combined.includes('expired') || combined.includes('otp_expired')) {
+      return {
+        verified: false,
+        errorMessage:
+          'Doğrulama bağlantısının süresi dolmuş. Profil sayfasından yeni doğrulama maili gönderebilirsin.',
+      };
+    }
+    return {
+      verified: false,
+      errorMessage:
+        'E-posta doğrulama bağlantısı geçersiz veya daha önce kullanılmış. Giriş yapmayı veya yeni kod istemeyi dene.',
+    };
+  }
+
+  const pkceCode = searchParams.get('code');
+  if (pkceCode) {
+    const { error } = await supabase.auth.exchangeCodeForSession(pkceCode);
+    cleanUrl();
+    if (error) {
+      return {
+        verified: false,
+        errorMessage:
+          'E-posta doğrulaması tamamlanamadı. Aynı tarayıcıda tekrar giriş yapmayı veya 6 haneli kodu girmeyi dene.',
+      };
+    }
+    return { verified: true, errorMessage: null };
+  }
+
+  const tokenHash = searchParams.get('token_hash');
+  const otpType = searchParams.get('type');
+  if (tokenHash && otpType) {
+    const validTypes = ['signup', 'email', 'magiclink', 'recovery', 'email_change'] as const;
+    type SupportedOtpType = (typeof validTypes)[number];
+    const safeType: SupportedOtpType = validTypes.includes(otpType as SupportedOtpType)
+      ? (otpType as SupportedOtpType)
+      : 'signup';
+    const { error } = await supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: safeType,
+    });
+    cleanUrl();
+    if (error) {
+      return {
+        verified: false,
+        errorMessage:
+          'Doğrulama bağlantısı geçersiz veya süresi dolmuş. Profil bölümünden yeni doğrulama maili isteyebilirsin.',
+      };
+    }
+    return { verified: true, errorMessage: null };
+  }
+
+  const hashType = hashParams.get('type');
+  const accessToken = hashParams.get('access_token');
+  if (accessToken) {
+    // Let Supabase parse the hash session, then clean the sensitive fragment from the URL
+    await supabase.auth.getSession();
+    cleanUrl();
+    return {
+      verified: hashType === 'signup' || hashType === 'email' || hashType === 'magiclink',
+      errorMessage: null,
+    };
+  }
+
+  return { verified: false, errorMessage: null };
+}
+
 export function subscribeAuthChanges(
   onUserChange: (user: AuthUserSession | null) => void,
 ): () => void {
   if (supabase) {
     let active = true;
+    let lastEmittedKey: string | undefined;
 
     const toSessionUser = (
       user: {
@@ -176,24 +275,28 @@ export function subscribeAuthChanges(
       };
     };
 
-    supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (active) {
-          onUserChange(toSessionUser(data.session?.user ?? null));
-        }
-      })
-      .catch(() => {
-        if (active) onUserChange(null);
-      });
+    const emitIfChanged = (nextUser: AuthUserSession | null) => {
+      if (!active) return;
+      const nextKey = nextUser ? `${nextUser.uid}:${nextUser.email ?? ''}` : 'guest';
+      if (lastEmittedKey === nextKey) return;
+      lastEmittedKey = nextKey;
+      onUserChange(nextUser);
+    };
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) {
-        onUserChange(toSessionUser(session?.user ?? null));
-      }
+      emitIfChanged(toSessionUser(session?.user ?? null));
     });
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        emitIfChanged(toSessionUser(data.session?.user ?? null));
+      })
+      .catch(() => {
+        emitIfChanged(null);
+      });
 
     return () => {
       active = false;
@@ -219,7 +322,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     throw new Error('E-posta girişi yalnızca Supabase modunda kullanılabilir.');
   }
   const { error } = await supabase.auth.signInWithPassword({
-    email: email.trim(),
+    email: email.trim().toLowerCase(),
     password,
   });
   if (error) {
@@ -236,10 +339,12 @@ export async function signUpWithEmail(
     throw new Error('E-posta kaydı yalnızca Supabase modunda kullanılabilir.');
   }
   const safeName = sanitizeDisplayName(displayName);
+  const normalizedEmail = email.trim().toLowerCase();
   const { data, error } = await supabase.auth.signUp({
-    email: email.trim(),
+    email: normalizedEmail,
     password,
     options: {
+      emailRedirectTo: getEmailRedirectUrl(),
       data: {
         full_name: safeName,
       },
@@ -248,7 +353,111 @@ export async function signUpWithEmail(
   if (error) {
     throw new Error(error.message);
   }
+  // Supabase returns empty identities array when email is already registered (anti-enumeration)
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new Error('User already registered');
+  }
   return { needsEmailConfirmation: !data.session };
+}
+
+export async function verifyEmailOtp(email: string, token: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('E-posta doğrulama yalnızca Supabase modunda kullanılabilir.');
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  const cleanedToken = token.replace(/\s+/g, '');
+  const { error } = await supabase.auth.verifyOtp({
+    email: normalizedEmail,
+    token: cleanedToken,
+    type: 'signup',
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function resendConfirmationEmail(email: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Doğrulama maili yalnızca Supabase modunda gönderilebilir.');
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+    options: {
+      emailRedirectTo: getEmailRedirectUrl(),
+    },
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export function formatSupabaseAuthError(err: unknown): {
+  message: string;
+  unconfirmedEmail: boolean;
+} {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const msg = raw.toLowerCase();
+
+  if (msg.includes('email not confirmed')) {
+    return {
+      message:
+        'E-posta adresin henüz doğrulanmamış. Mail kutundaki bağlantıya tıkla ya da gelen 6 haneli kodu aşağıya gir.',
+      unconfirmedEmail: true,
+    };
+  }
+  if (msg.includes('invalid login credentials')) {
+    return {
+      message: 'E-posta veya şifre hatalı. Bilgilerini kontrol edip tekrar dene.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return {
+      message: 'Bu e-posta adresi zaten kayıtlı. Giriş Yap sekmesinden hesabına girebilirsin.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('rate limit') || msg.includes('security purposes') || msg.includes('too many')) {
+    return {
+      message:
+        'Çok kısa sürede fazla e-posta isteği gönderildi (ücretsiz Supabase saatlik limitine ulaşıldı). Biraz bekleyip tekrar dene.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('signup') && msg.includes('disabled')) {
+    return {
+      message:
+        'Supabase projesinde yeni kullanıcı kaydı kapalı görünüyor. Authentication > Providers > Email ayarını kontrol et.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('password')) {
+    return {
+      message: 'Şifre en az 6 karakter olmalıdır.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
+    return {
+      message: 'Geçerli bir e-posta adresi girmelisin.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('token') || msg.includes('otp') || msg.includes('expired')) {
+    return {
+      message:
+        'Doğrulama kodu hatalı veya süresi dolmuş. Yeni bir doğrulama maili gönderip tekrar dene.',
+      unconfirmedEmail: true,
+    };
+  }
+
+  return {
+    message: raw
+      ? `İşlem tamamlanamadı: ${raw}`
+      : 'Giriş/kayıt sırasında bir hata oluştu. Bilgilerini kontrol edip tekrar dene.',
+    unconfirmedEmail: false,
+  };
 }
 
 export async function signInWithGoogle(): Promise<void> {
@@ -256,7 +465,7 @@ export async function signInWithGoogle(): Promise<void> {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}${window.location.pathname}`,
+        redirectTo: getEmailRedirectUrl(),
       },
     });
     if (error) {

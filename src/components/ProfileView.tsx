@@ -6,13 +6,16 @@ import {
   Hexagon,
   LogIn,
   LogOut,
+  Mail,
   Orbit,
   Play,
+  RefreshCw,
   Rocket,
   Save,
   Star,
 } from 'lucide-react';
 import { LEVELS } from '../data/levels';
+import { formatSupabaseAuthError } from '../services/profileService';
 import { AvatarId, GradeLevel, StudentProfile } from '../types/game';
 
 interface ProfileViewProps {
@@ -26,6 +29,8 @@ interface ProfileViewProps {
     password: string,
     displayName: string,
   ) => Promise<{ needsEmailConfirmation: boolean }>;
+  onVerifyEmailCode: (email: string, code: string) => Promise<void>;
+  onResendConfirmation: (email: string) => Promise<void>;
   onSignOut: () => void;
   onSaveProfileMeta: (meta: {
     displayName: string;
@@ -70,6 +75,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSignIn,
   onEmailSignIn,
   onEmailSignUp,
+  onVerifyEmailCode,
+  onResendConfirmation,
   onSignOut,
   onSaveProfileMeta,
   onOpenLevel,
@@ -80,48 +87,92 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
-  // Supabase email/password auth form state (only shown when Supabase is configured)
+  // Supabase email/password & OTP verification form state
   const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState(
     profile.displayName === 'Misafir Öğrenci' ? '' : profile.displayName,
   );
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [emailAuthError, setEmailAuthError] = useState<string | null>(null);
   const [emailAuthNotice, setEmailAuthNotice] = useState<string | null>(null);
   const [emailAuthBusy, setEmailAuthBusy] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
 
   const handleEmailAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setEmailAuthError(null);
     setEmailAuthNotice(null);
     setEmailAuthBusy(true);
+    const trimmedEmail = authEmail.trim().toLowerCase();
     try {
       if (authTab === 'login') {
-        await onEmailSignIn(authEmail, authPassword);
+        await onEmailSignIn(trimmedEmail, authPassword);
       } else {
         const res = await onEmailSignUp(
-          authEmail,
+          trimmedEmail,
           authPassword,
           authName.trim() || 'PyRover Öğrencisi',
         );
         if (res.needsEmailConfirmation) {
+          setPendingVerifyEmail(trimmedEmail);
+          setResendCooldown(60);
           setEmailAuthNotice(
-            'Kayıt oluşturuldu! E-posta kutundaki doğrulama bağlantısına tıkladıktan sonra giriş yapabilirsin.',
+            'Doğrulama e-postası gönderildi! Maildeki bağlantıya tıklayabilir ya da gelen 6 haneli kodu aşağıya girerek hesabını anında onaylayabilirsin.',
           );
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.toLowerCase().includes('invalid login credentials')) {
-        setEmailAuthError('E-posta veya şifre hatalı. Lütfen kontrol edip tekrar dene.');
-      } else if (msg.toLowerCase().includes('already registered')) {
-        setEmailAuthError('Bu e-posta adresi zaten kayıtlı. Giriş Yap sekmesini kullanabilirsin.');
-      } else if (msg.toLowerCase().includes('password')) {
-        setEmailAuthError('Şifre en az 6 karakter olmalıdır.');
-      } else {
-        setEmailAuthError('Giriş/kayıt sırasında bir hata oluştu. Bilgilerini kontrol edip tekrar dene.');
+      const formatted = formatSupabaseAuthError(err);
+      setEmailAuthError(formatted.message);
+      if (formatted.unconfirmedEmail && trimmedEmail) {
+        setPendingVerifyEmail(trimmedEmail);
       }
+    } finally {
+      setEmailAuthBusy(false);
+    }
+  };
+
+  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingVerifyEmail) return;
+    setEmailAuthError(null);
+    setEmailAuthNotice(null);
+    setEmailAuthBusy(true);
+    try {
+      await onVerifyEmailCode(pendingVerifyEmail, verifyCode);
+      setPendingVerifyEmail(null);
+      setVerifyCode('');
+    } catch (err) {
+      const formatted = formatSupabaseAuthError(err);
+      setEmailAuthError(formatted.message);
+    } finally {
+      setEmailAuthBusy(false);
+    }
+  };
+
+  const handleResendClick = async () => {
+    if (!pendingVerifyEmail || resendCooldown > 0) return;
+    setEmailAuthError(null);
+    setEmailAuthNotice(null);
+    setEmailAuthBusy(true);
+    try {
+      await onResendConfirmation(pendingVerifyEmail);
+      setResendCooldown(60);
+      setEmailAuthNotice(
+        `${pendingVerifyEmail} adresine yeni doğrulama e-postası gönderildi. Spam/Gereksiz klasörünü de kontrol etmeyi unutma.`,
+      );
+    } catch (err) {
+      const formatted = formatSupabaseAuthError(err);
+      setEmailAuthError(formatted.message);
     } finally {
       setEmailAuthBusy(false);
     }
@@ -221,6 +272,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onClick={() => {
                     setAuthTab('login');
                     setEmailAuthError(null);
+                    setEmailAuthNotice(null);
                   }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                     authTab === 'login'
@@ -235,6 +287,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onClick={() => {
                     setAuthTab('signup');
                     setEmailAuthError(null);
+                    setEmailAuthNotice(null);
                   }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                     authTab === 'signup'
@@ -320,6 +373,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
             {emailAuthNotice && (
               <p className="mt-3 text-xs text-emerald-700 font-medium">{emailAuthNotice}</p>
+            )}
+
+            {/* Inline 6-digit Email Verification & Resend Box */}
+            {pendingVerifyEmail && (
+              <div className="mt-4 pt-4 border-t border-slate-200 bg-slate-50/80 -mx-6 px-6 pb-1 rounded-b-xl">
+                <div className="flex items-start gap-2.5">
+                  <Mail className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">
+                      E-posta Doğrulaması: <span className="font-mono text-blue-700">{pendingVerifyEmail}</span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Gelen kutundaki doğrulama bağlantısına tıkla veya maildeki 6 haneli kodu aşağıya yazarak hesabını doğrula.
+                    </p>
+
+                    <form onSubmit={handleVerifyOtpSubmit} className="mt-3 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={8}
+                        value={verifyCode}
+                        onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                        placeholder="6 haneli kod"
+                        className="w-40 px-3 py-1.5 text-sm font-mono tracking-widest border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        disabled={emailAuthBusy || verifyCode.length < 6}
+                        className="px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        Kodu Doğrula
+                      </button>
+                      <button
+                        type="button"
+                        disabled={emailAuthBusy || resendCooldown > 0}
+                        onClick={handleResendClick}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-50 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>
+                          {resendCooldown > 0
+                            ? `Tekrar Gönder (${resendCooldown}s)`
+                            : 'Doğrulama Mailini Tekrar Gönder'}
+                        </span>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
             )}
           </section>
         )}

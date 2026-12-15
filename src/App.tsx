@@ -10,9 +10,11 @@ import { soundEngine } from './engine/sound';
 import {
   computeBadgeXpBonus,
   evaluateUnlockedBadges,
+  handleAuthRedirectCallback,
   isSupabaseAuthMode,
   loadGuestProfile,
   loadOrCreateCloudProfile,
+  resendConfirmationEmail,
   saveCloudProgress,
   saveCloudSolution,
   saveGuestProfile,
@@ -22,6 +24,7 @@ import {
   signUpWithEmail,
   subscribeAuthChanges,
   updateCloudProfileMeta,
+  verifyEmailOtp,
 } from './services/profileService';
 import {
   AvatarId,
@@ -46,6 +49,7 @@ function PyRoverApp() {
   const [profile, setProfile] = useState<StudentProfile>(() => loadGuestProfile());
   const [authLoading, setAuthLoading] = useState(false);
   const [authBannerError, setAuthBannerError] = useState<string | null>(null);
+  const [authBannerSuccess, setAuthBannerSuccess] = useState<string | null>(null);
 
   const [activeLevelId, setActiveLevelId] = useState<number>(() => {
     const guest = loadGuestProfile();
@@ -112,6 +116,22 @@ function PyRoverApp() {
   const appendConsole = useCallback((text: string, kind: ConsoleEntry['kind']) => {
     const id = consoleIdRef.current++;
     setConsoleEntries((prev) => [...prev, { id, text, kind }]);
+  }, []);
+
+  // Handle email verification / OAuth redirect links cleanly on load
+  useEffect(() => {
+    handleAuthRedirectCallback()
+      .then((outcome) => {
+        if (outcome.errorMessage) {
+          setAuthBannerError(outcome.errorMessage);
+          setActiveView('profile');
+        } else if (outcome.verified) {
+          setAuthBannerSuccess(
+            'E-posta adresin doğrulandı! PyRover Akademi bulut hesabın aktif, ilerlemen artık otomatik kaydediliyor.',
+          );
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Auth listener with proper readiness gate
@@ -495,6 +515,19 @@ function PyRoverApp() {
         onSignIn={handleSignInAction}
       />
 
+      {authBannerSuccess && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-2 flex items-center justify-between text-xs text-emerald-900 shrink-0">
+          <span>{authBannerSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setAuthBannerSuccess(null)}
+            className="font-medium underline ml-4 cursor-pointer"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
+
       {authBannerError && (
         <div className="bg-amber-50 border-b border-amber-200 px-6 py-2 flex items-center justify-between text-xs text-amber-900 shrink-0">
           <span>{authBannerError}</span>
@@ -580,6 +613,8 @@ function PyRoverApp() {
           onSignIn={handleSignInAction}
           onEmailSignIn={signInWithEmail}
           onEmailSignUp={signUpWithEmail}
+          onVerifyEmailCode={verifyEmailOtp}
+          onResendConfirmation={resendConfirmationEmail}
           onSignOut={handleSignOut}
           onSaveProfileMeta={handleSaveProfileMeta}
           onOpenLevel={selectLevel}
