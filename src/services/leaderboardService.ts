@@ -13,7 +13,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { supabase } from '../supabase';
+import { isSupabaseSchemaMissingError, supabase } from '../supabase';
 import {
   AvatarId,
   GradeLevel,
@@ -84,6 +84,7 @@ export async function syncLeaderboardEntry(profile: StudentProfile): Promise<voi
     );
 
     if (error) {
+      if (isSupabaseSchemaMissingError(error)) return;
       throw new Error(`Supabase leaderboard sync failed: ${error.message}`);
     }
     return;
@@ -151,6 +152,19 @@ export async function fetchLeaderboardSnapshot(
         .select('*', { count: 'exact', head: true })
         .gt('total_xp', safeXp),
     ]);
+
+    if (
+      isSupabaseSchemaMissingError(topRes.error) ||
+      isSupabaseSchemaMissingError(totalRes.error) ||
+      isSupabaseSchemaMissingError(higherRes.error)
+    ) {
+      return {
+        entries: [],
+        totalPlayers: 0,
+        myRank: 1,
+        xpToNextRank: null,
+      };
+    }
 
     if (topRes.error) {
       throw new Error(`Supabase leaderboard fetch failed: ${topRes.error.message}`);

@@ -160,3 +160,7 @@ create policy "leaderboard_update_own"
   to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- PostgREST şema önbelleğini anında yenile
+notify pgrst, 'reload schema';
+

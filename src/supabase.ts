@@ -27,3 +27,18 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
       },
     })
   : null;
+
+export function isSupabaseSchemaMissingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  const message = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    code === 'SUPABASE_SCHEMA_MISSING' ||
+    message.includes('schema cache') ||
+    message.includes('does not exist')
+  );
+}
+

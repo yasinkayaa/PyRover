@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isSupabaseSchemaMissingError } from './supabase';
 import { LEVEL_MAP, LEVELS } from './data/levels';
 import {
   createInitialRoverState,
@@ -135,8 +136,13 @@ function PyRoverApp() {
           return merged;
         });
       } catch (err) {
-        console.error('Cloud profile load failed:', err);
-        setAuthBannerError('Bulut profili yüklenirken bir sorun oluştu; yerel modda devam edebilirsin.');
+        if (isSupabaseSchemaMissingError(err)) {
+          setAuthBannerError(
+            'Supabase tabloları henüz oluşturulmamış. Supabase SQL Editor bölümünde supabase/schema.sql dosyasını çalıştırıp sayfayı yenile; şimdilik yerel kayıtla devam edebilirsin.',
+          );
+        } else {
+          setAuthBannerError('Bulut profili yüklenirken bir sorun oluştu; yerel modda devam edebilirsin.');
+        }
       } finally {
         setAuthLoading(false);
       }
