@@ -1,0 +1,6 @@
+{
+  "name": "PyRover Akademi — 3D Python Eğitim Oyunu",
+  "description": "Lise müfredatına uygun, 3D robotik ortamda print, input, if, for ve while kavramlarını öğreten etkileşimli Python kodlama oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

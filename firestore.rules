@@ -1,0 +1,269 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: StudentProfile (20 curriculum levels)
+    function isValidStudentProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'gradeLevel',
+        'avatarId',
+        'completedLevels',
+        'earnedBadges',
+        'totalXp',
+        'hintsUsedCount',
+        'totalPlaySeconds',
+        'currentLevelId',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'gradeLevel',
+        'avatarId',
+        'completedLevels',
+        'earnedBadges',
+        'totalXp',
+        'hintsUsedCount',
+        'totalPlaySeconds',
+        'currentLevelId',
+        'createdAt',
+        'updatedAt'
+      ]) && data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.gradeLevel is string
+        && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 20
+        && data.gradeLevel in ['9. Sınıf', '10. Sınıf', '11. Sınıf', '12. Sınıf', 'Diğer']
+        && data.avatarId is string
+        && data.avatarId.size() >= 1 && data.avatarId.size() <= 20
+        && data.avatarId in ['rover', 'saturn', 'chip', 'compass', 'prism', 'rocket']
+        && data.completedLevels is list
+        && data.completedLevels.size() <= 20
+        && (data.completedLevels.size() == 0 || (data.completedLevels[0] is int && data.completedLevels[0] >= 1 && data.completedLevels[0] <= 20))
+        && data.earnedBadges is list
+        && data.earnedBadges.size() <= 15
+        && (data.earnedBadges.size() == 0 || (data.earnedBadges[0] is string && data.earnedBadges[0].size() >= 1 && data.earnedBadges[0].size() <= 40))
+        && data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 20000
+        && data.hintsUsedCount is int && data.hintsUsedCount >= 0 && data.hintsUsedCount <= 500
+        && data.totalPlaySeconds is int && data.totalPlaySeconds >= 0 && data.totalPlaySeconds <= 1000000
+        && data.currentLevelId is int && data.currentLevelId >= 1 && data.currentLevelId <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LevelSolution
+    function isValidLevelSolution(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'levelId',
+        'code',
+        'lineCount',
+        'attempts',
+        'usedHint',
+        'stars',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'levelId',
+        'code',
+        'lineCount',
+        'attempts',
+        'usedHint',
+        'stars',
+        'createdAt',
+        'updatedAt'
+      ]) && data.ownerId is string
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.levelId is int && data.levelId >= 1 && data.levelId <= 20
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 4000
+        && data.lineCount is int && data.lineCount >= 1 && data.lineCount <= 200
+        && data.attempts is int && data.attempts >= 1 && data.attempts <= 500
+        && data.usedHint is bool
+        && data.stars is int && data.stars >= 1 && data.stars <= 3
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Public PII-free LeaderboardEntry
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'gradeLevel',
+        'avatarId',
+        'totalXp',
+        'completedCount',
+        'badgeCount',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'gradeLevel',
+        'avatarId',
+        'totalXp',
+        'completedCount',
+        'badgeCount',
+        'createdAt',
+        'updatedAt'
+      ]) && data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.gradeLevel is string
+        && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 20
+        && data.gradeLevel in ['9. Sınıf', '10. Sınıf', '11. Sınıf', '12. Sınıf', 'Diğer']
+        && data.avatarId is string
+        && data.avatarId.size() >= 1 && data.avatarId.size() <= 20
+        && data.avatarId in ['rover', 'saturn', 'chip', 'compass', 'prism', 'rocket']
+        && data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 20000
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 20
+        && data.badgeCount is int && data.badgeCount >= 0 && data.badgeCount <= 15
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private Student Profiles (strict owner isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Profile metadata edit
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'avatarId', 'updatedAt'])
+          ||
+          // Action 2: Gameplay progression & badge unlock
+          incoming().diff(existing()).affectedKeys().hasOnly(['completedLevels', 'earnedBadges', 'totalXp', 'hintsUsedCount', 'totalPlaySeconds', 'currentLevelId', 'updatedAt'])
+          ||
+          // Action 3: Combined guest-to-account sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'avatarId', 'completedLevels', 'earnedBadges', 'totalXp', 'hintsUsedCount', 'totalPlaySeconds', 'currentLevelId', 'updatedAt'])
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Saved Python Solutions per Level (Master Gate enforced)
+      match /solutions/{solutionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(solutionId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(solutionId)
+          && isOwner(userId)
+          && isValidLevelSolution(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(solutionId)
+          && isOwner(userId)
+          && isValidLevelSolution(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().levelId == existing().levelId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'lineCount', 'attempts', 'usedHint', 'stars', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(solutionId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // Split Public Leaderboard Collection (zero PII; bounded reads; owner-only writes)
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.totalXp >= 0 && (request.query.limit == null || request.query.limit <= 50);
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(userId));
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Public profile display update
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'avatarId', 'updatedAt'])
+          ||
+          // Action 2: Score and completion sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalXp', 'completedCount', 'badgeCount', 'updatedAt'])
+          ||
+          // Action 3: Combined profile + score sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeLevel', 'avatarId', 'totalXp', 'completedCount', 'badgeCount', 'updatedAt'])
+        )
+        && exists(/databases/$(database)/documents/users/$(userId));
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+  }
+}

@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "High school student profile storing Python game progression across 20 levels, XP, earned badges, and profile preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Student display name."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["9. Sınıf", "10. Sınıf", "11. Sınıf", "12. Sınıf", "Diğer"],
+          "description": "High school grade level."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["rover", "saturn", "chip", "compass", "prism", "rocket"],
+          "description": "Selected profile insignia."
+        },
+        "completedLevels": {
+          "type": "array",
+          "description": "Completed level IDs (bounded to at most 20 unique numbers between 1 and 20)."
+        },
+        "earnedBadges": {
+          "type": "array",
+          "description": "Unlocked achievement badge IDs (bounded to at most 15 strings)."
+        },
+        "totalXp": {
+          "type": "number",
+          "description": "Accumulated experience points (0 to 20000)."
+        },
+        "hintsUsedCount": {
+          "type": "number",
+          "description": "Total hints viewed across levels (0 to 500)."
+        },
+        "totalPlaySeconds": {
+          "type": "number",
+          "description": "Accumulated playtime in seconds (0 to 1000000)."
+        },
+        "currentLevelId": {
+          "type": "number",
+          "description": "Active level number (1 to 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "gradeLevel",
+        "avatarId",
+        "completedLevels",
+        "earnedBadges",
+        "totalXp",
+        "hintsUsedCount",
+        "totalPlaySeconds",
+        "currentLevelId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LevelSolution": {
+      "title": "LevelSolution",
+      "description": "Saved Python code and completion metrics for a specific level owned by a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning student."
+        },
+        "levelId": {
+          "type": "number",
+          "description": "Curriculum level number (1 to 20)."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "Student Python source code."
+        },
+        "lineCount": {
+          "type": "number",
+          "description": "Number of non-empty code lines (1 to 200)."
+        },
+        "attempts": {
+          "type": "number",
+          "description": "Number of runs taken (1 to 500)."
+        },
+        "usedHint": {
+          "type": "boolean",
+          "description": "Whether any hint was viewed during this level."
+        },
+        "stars": {
+          "type": "number",
+          "description": "Earned mastery rating (1 to 3)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "levelId",
+        "code",
+        "lineCount",
+        "attempts",
+        "usedHint",
+        "stars",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "PII-free public ranking record for the shared student leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public student display name or nickname."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["9. Sınıf", "10. Sınıf", "11. Sınıf", "12. Sınıf", "Diğer"],
+          "description": "High school grade level."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["rover", "saturn", "chip", "compass", "prism", "rocket"],
+          "description": "Selected profile insignia."
+        },
+        "totalXp": {
+          "type": "number",
+          "description": "Accumulated experience points (0 to 20000)."
+        },
+        "completedCount": {
+          "type": "number",
+          "description": "Number of completed levels (0 to 20)."
+        },
+        "badgeCount": {
+          "type": "number",
+          "description": "Number of unlocked achievement badges (0 to 15)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when leaderboard entry was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when score was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "gradeLevel",
+        "avatarId",
+        "totalXp",
+        "completedCount",
+        "badgeCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Private student profile and game progression document, accessible strictly by the authenticated owner."
+    },
+    "/users/{userId}/solutions/{solutionId}": {
+      "schema": { "$ref": "#/entities/LevelSolution" },
+      "description": "Saved Python solutions per curriculum level under the student profile."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "PII-free public student leaderboard entries readable by all players and writable strictly by the owning verified student."
+    }
+  }
+}
