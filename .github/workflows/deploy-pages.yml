@@ -24,10 +24,10 @@ jobs:
       - name: Node.js kurulumu
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Bağımlılıkları yükle
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Uygulamayı derle
         env:
