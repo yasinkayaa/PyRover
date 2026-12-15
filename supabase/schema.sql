@@ -161,6 +161,15 @@ create policy "leaderboard_update_own"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+-- Tablo ve sequence erişim izinleri
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on public.student_profiles to authenticated;
+grant select, insert, update, delete on public.level_solutions to authenticated;
+grant select on public.leaderboard to anon, authenticated;
+grant insert, update on public.leaderboard to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- PostgREST şema önbelleğini anında yenile
 notify pgrst, 'reload schema';
+
 

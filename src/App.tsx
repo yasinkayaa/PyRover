@@ -166,10 +166,13 @@ function PyRoverApp() {
         } catch (err) {
           if (isSupabaseSchemaMissingError(err)) {
             setAuthBannerError(
-              'Supabase tabloları henüz oluşturulmamış. Supabase SQL Editor bölümünde supabase/schema.sql dosyasını çalıştırıp sayfayı yenile; şimdilik yerel kayıtla devam edebilirsin.',
+              'Supabase tabloları henüz oluşturulmamış. Supabase SQL Editor bölümünde supabase/schema.sql dosyasını çalıştırıp sayfayı yenile.',
             );
           } else {
-            setAuthBannerError('Bulut profili yüklenirken bir sorun oluştu; yerel modda devam edebilirsin.');
+            const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+            setAuthBannerError(
+              `Bulut profili yüklenemedi${detail}. Supabase SQL Editor'de supabase/schema.sql dosyasını çalıştırıp sayfayı yenilemeyi dene.`,
+            );
           }
         } finally {
           setAuthLoading(false);

@@ -66,9 +66,9 @@ export async function syncLeaderboardEntry(profile: StudentProfile): Promise<voi
 
   if (supabase) {
     const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user || user.id !== profile.uid) return;
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user || session.user.id !== profile.uid) return;
 
     const { error } = await supabase.from('leaderboard').upsert(
       {

@@ -150,6 +150,10 @@ export function computeBadgeXpBonus(badgeIds: string[]): number {
 }
 
 function getEmailRedirectUrl(): string {
+  const configuredSiteUrl = (import.meta.env.VITE_SITE_URL ?? '').trim();
+  if (configuredSiteUrl && /^https?:\/\//i.test(configuredSiteUrl)) {
+    return configuredSiteUrl;
+  }
   return `${window.location.origin}${window.location.pathname}`;
 }
 
@@ -297,10 +301,14 @@ export function subscribeAuthChanges(
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-      if (active && event === 'PASSWORD_RECOVERY' && onPasswordRecovery) {
-        onPasswordRecovery();
-      }
-      emitIfChanged(toSessionUser(session?.user ?? null));
+      // Defer outside Supabase's internal auth lock to prevent DB query deadlocks/races
+      window.setTimeout(() => {
+        if (!active) return;
+        if (event === 'PASSWORD_RECOVERY' && onPasswordRecovery) {
+          onPasswordRecovery();
+        }
+        emitIfChanged(toSessionUser(session?.user ?? null));
+      }, 0);
     });
 
     supabase.auth
@@ -566,35 +574,37 @@ export async function loadOrCreateCloudProfile(
       .maybeSingle();
 
     if (profileErr) {
-      throw new Error(`Supabase profile fetch failed: ${profileErr.message}`);
+      const err = new Error(profileErr.message) as Error & { code?: string };
+      err.code = profileErr.code;
+      throw err;
     }
 
     if (row) {
-      const { data: solRows, error: solErr } = await supabase
-        .from('level_solutions')
-        .select('level_id, code, line_count, attempts, used_hint, stars, updated_at')
-        .eq('user_id', user.uid)
-        .limit(25);
-
-      if (solErr) {
-        throw new Error(`Supabase solutions fetch failed: ${solErr.message}`);
-      }
-
       const solutions: Record<number, LevelSolutionRecord> = {};
-      (solRows ?? []).forEach((s) => {
-        const lvlId = Number(s.level_id);
-        if (lvlId >= 1 && lvlId <= 20) {
-          solutions[lvlId] = {
-            levelId: lvlId,
-            code: String(s.code ?? ''),
-            lineCount: Number(s.line_count ?? 1),
-            attempts: Number(s.attempts ?? 1),
-            usedHint: Boolean(s.used_hint),
-            stars: Number(s.stars ?? 1),
-            updatedAtIso: String(s.updated_at ?? new Date().toISOString()),
-          };
-        }
-      });
+      try {
+        const { data: solRows } = await supabase
+          .from('level_solutions')
+          .select('level_id, code, line_count, attempts, used_hint, stars, updated_at')
+          .eq('user_id', user.uid)
+          .limit(25);
+
+        (solRows ?? []).forEach((s) => {
+          const lvlId = Number(s.level_id);
+          if (lvlId >= 1 && lvlId <= 20) {
+            solutions[lvlId] = {
+              levelId: lvlId,
+              code: String(s.code ?? ''),
+              lineCount: Number(s.line_count ?? 1),
+              attempts: Number(s.attempts ?? 1),
+              usedHint: Boolean(s.used_hint),
+              stars: Number(s.stars ?? 1),
+              updatedAtIso: String(s.updated_at ?? new Date().toISOString()),
+            };
+          }
+        });
+      } catch {
+        // Non-fatal: keep profile usable even if solutions table query fails
+      }
 
       const loaded: StudentProfile = {
         uid: user.uid,
@@ -638,28 +648,27 @@ export async function loadOrCreateCloudProfile(
     );
     const currentLevelId = Math.min(20, Math.max(1, Math.floor(guestFallback.currentLevelId)));
 
-    const { error: insertErr } = await supabase.from('student_profiles').upsert(
-      {
-        id: user.uid,
-        display_name: displayName,
-        grade_level: gradeLevel,
-        avatar_id: avatarId,
-        completed_levels: mergedCompleted,
-        earned_badges: mergedBadges,
-        total_xp: totalXp,
-        hints_used_count: hintsUsedCount,
-        total_play_seconds: totalPlaySeconds,
-        current_level_id: currentLevelId,
-      },
-      { onConflict: 'id' },
-    );
+    const { error: insertErr } = await supabase.from('student_profiles').insert({
+      id: user.uid,
+      display_name: displayName,
+      grade_level: gradeLevel,
+      avatar_id: avatarId,
+      completed_levels: mergedCompleted,
+      earned_badges: mergedBadges,
+      total_xp: totalXp,
+      hints_used_count: hintsUsedCount,
+      total_play_seconds: totalPlaySeconds,
+      current_level_id: currentLevelId,
+    });
 
-    if (insertErr) {
-      throw new Error(`Supabase profile create failed: ${insertErr.message}`);
+    if (insertErr && insertErr.code !== '23505') {
+      const err = new Error(insertErr.message) as Error & { code?: string };
+      err.code = insertErr.code;
+      throw err;
     }
 
     for (const sol of Object.values(guestFallback.solutions)) {
-      await saveCloudSolution(user.uid, sol);
+      await saveCloudSolution(user.uid, sol).catch(() => {});
     }
 
     const created: StudentProfile = {
@@ -677,7 +686,7 @@ export async function loadOrCreateCloudProfile(
       isGuest: false,
     };
 
-    await syncLeaderboardEntry(created);
+    syncLeaderboardEntry(created).catch(() => {});
     return created;
   }
 
@@ -839,9 +848,9 @@ export async function saveCloudProgress(profile: StudentProfile): Promise<void> 
 
   if (supabase) {
     const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user || user.id !== profile.uid) return;
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user || session.user.id !== profile.uid) return;
 
     const { error } = await supabase
       .from('student_profiles')
