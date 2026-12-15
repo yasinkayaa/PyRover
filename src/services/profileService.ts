@@ -155,12 +155,13 @@ function getEmailRedirectUrl(): string {
 
 export interface AuthCallbackOutcome {
   verified: boolean;
+  isPasswordRecovery: boolean;
   errorMessage: string | null;
 }
 
 export async function handleAuthRedirectCallback(): Promise<AuthCallbackOutcome> {
   if (!supabase || typeof window === 'undefined') {
-    return { verified: false, errorMessage: null };
+    return { verified: false, isPasswordRecovery: false, errorMessage: null };
   }
 
   const searchParams = new URLSearchParams(window.location.search);
@@ -184,38 +185,42 @@ export async function handleAuthRedirectCallback(): Promise<AuthCallbackOutcome>
     if (combined.includes('expired') || combined.includes('otp_expired')) {
       return {
         verified: false,
+        isPasswordRecovery: false,
         errorMessage:
-          'Doğrulama bağlantısının süresi dolmuş. Profil sayfasından yeni doğrulama maili gönderebilirsin.',
+          'Bağlantının süresi dolmuş. Profil sayfasından yeni doğrulama veya şifre sıfırlama maili isteyebilirsin.',
       };
     }
     return {
       verified: false,
+      isPasswordRecovery: false,
       errorMessage:
-        'E-posta doğrulama bağlantısı geçersiz veya daha önce kullanılmış. Giriş yapmayı veya yeni kod istemeyi dene.',
+        'Bağlantı geçersiz veya daha önce kullanılmış. Giriş yapmayı ya da yeni kod istemeyi dene.',
     };
   }
 
   const pkceCode = searchParams.get('code');
+  const queryType = searchParams.get('type');
   if (pkceCode) {
     const { error } = await supabase.auth.exchangeCodeForSession(pkceCode);
     cleanUrl();
     if (error) {
       return {
         verified: false,
+        isPasswordRecovery: false,
         errorMessage:
-          'E-posta doğrulaması tamamlanamadı. Aynı tarayıcıda tekrar giriş yapmayı veya 6 haneli kodu girmeyi dene.',
+          'Bağlantı doğrulanamadı. Aynı tarayıcıda tekrar dene veya gelen 6 haneli kodu gir.',
       };
     }
-    return { verified: true, errorMessage: null };
+    const isRecovery = queryType === 'recovery';
+    return { verified: !isRecovery, isPasswordRecovery: isRecovery, errorMessage: null };
   }
 
   const tokenHash = searchParams.get('token_hash');
-  const otpType = searchParams.get('type');
-  if (tokenHash && otpType) {
+  if (tokenHash && queryType) {
     const validTypes = ['signup', 'email', 'magiclink', 'recovery', 'email_change'] as const;
     type SupportedOtpType = (typeof validTypes)[number];
-    const safeType: SupportedOtpType = validTypes.includes(otpType as SupportedOtpType)
-      ? (otpType as SupportedOtpType)
+    const safeType: SupportedOtpType = validTypes.includes(queryType as SupportedOtpType)
+      ? (queryType as SupportedOtpType)
       : 'signup';
     const { error } = await supabase.auth.verifyOtp({
       token_hash: tokenHash,
@@ -225,30 +230,36 @@ export async function handleAuthRedirectCallback(): Promise<AuthCallbackOutcome>
     if (error) {
       return {
         verified: false,
+        isPasswordRecovery: false,
         errorMessage:
-          'Doğrulama bağlantısı geçersiz veya süresi dolmuş. Profil bölümünden yeni doğrulama maili isteyebilirsin.',
+          'Bağlantı geçersiz veya süresi dolmuş. Profil bölümünden yeni mail isteyebilirsin.',
       };
     }
-    return { verified: true, errorMessage: null };
+    return {
+      verified: safeType !== 'recovery',
+      isPasswordRecovery: safeType === 'recovery',
+      errorMessage: null,
+    };
   }
 
   const hashType = hashParams.get('type');
   const accessToken = hashParams.get('access_token');
   if (accessToken) {
-    // Let Supabase parse the hash session, then clean the sensitive fragment from the URL
     await supabase.auth.getSession();
     cleanUrl();
     return {
       verified: hashType === 'signup' || hashType === 'email' || hashType === 'magiclink',
+      isPasswordRecovery: hashType === 'recovery',
       errorMessage: null,
     };
   }
 
-  return { verified: false, errorMessage: null };
+  return { verified: false, isPasswordRecovery: false, errorMessage: null };
 }
 
 export function subscribeAuthChanges(
   onUserChange: (user: AuthUserSession | null) => void,
+  onPasswordRecovery?: () => void,
 ): () => void {
   if (supabase) {
     let active = true;
@@ -285,7 +296,10 @@ export function subscribeAuthChanges(
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (active && event === 'PASSWORD_RECOVERY' && onPasswordRecovery) {
+        onPasswordRecovery();
+      }
       emitIfChanged(toSessionUser(session?.user ?? null));
     });
 
@@ -392,6 +406,44 @@ export async function resendConfirmationEmail(email: string): Promise<void> {
   }
 }
 
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Şifre sıfırlama yalnızca Supabase modunda kullanılabilir.');
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+    redirectTo: getEmailRedirectUrl(),
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function verifyPasswordResetOtp(email: string, token: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Şifre sıfırlama yalnızca Supabase modunda kullanılabilir.');
+  }
+  const { error } = await supabase.auth.verifyOtp({
+    email: email.trim().toLowerCase(),
+    token: token.replace(/\s+/g, ''),
+    type: 'recovery',
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function updateAccountPassword(newPassword: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Şifre güncelleme yalnızca Supabase modunda kullanılabilir.');
+  }
+  const { error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
 export function formatSupabaseAuthError(err: unknown): {
   message: string;
   unconfirmedEmail: boolean;
@@ -399,6 +451,17 @@ export function formatSupabaseAuthError(err: unknown): {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const msg = raw.toLowerCase();
 
+  if (
+    msg.includes('error sending confirmation email') ||
+    msg.includes('error sending recovery email') ||
+    msg.includes('error sending magic link')
+  ) {
+    return {
+      message:
+        'E-posta sunucusu (SMTP) mail gönderemedi. Supabase SMTP ayarlarında Port 587, Gmail adresi ve boşluksuz 16 haneli Google Uygulama Şifresi girildiğini kontrol et.',
+      unconfirmedEmail: false,
+    };
+  }
   if (msg.includes('email not confirmed')) {
     return {
       message:
@@ -421,7 +484,7 @@ export function formatSupabaseAuthError(err: unknown): {
   if (msg.includes('rate limit') || msg.includes('security purposes') || msg.includes('too many')) {
     return {
       message:
-        'Çok kısa sürede fazla e-posta isteği gönderildi (ücretsiz Supabase saatlik limitine ulaşıldı). Biraz bekleyip tekrar dene.',
+        'Çok kısa sürede fazla e-posta isteği gönderildi. Biraz bekleyip tekrar dene.',
       unconfirmedEmail: false,
     };
   }
@@ -429,6 +492,12 @@ export function formatSupabaseAuthError(err: unknown): {
     return {
       message:
         'Supabase projesinde yeni kullanıcı kaydı kapalı görünüyor. Authentication > Providers > Email ayarını kontrol et.',
+      unconfirmedEmail: false,
+    };
+  }
+  if (msg.includes('same password') || msg.includes('different from the old password')) {
+    return {
+      message: 'Yeni şifren mevcut şifrenden farklı olmalıdır.',
       unconfirmedEmail: false,
     };
   }
@@ -447,7 +516,7 @@ export function formatSupabaseAuthError(err: unknown): {
   if (msg.includes('token') || msg.includes('otp') || msg.includes('expired')) {
     return {
       message:
-        'Doğrulama kodu hatalı veya süresi dolmuş. Yeni bir doğrulama maili gönderip tekrar dene.',
+        'Doğrulama kodu hatalı veya süresi dolmuş. Yeni bir mail gönderip tekrar dene.',
       unconfirmedEmail: true,
     };
   }

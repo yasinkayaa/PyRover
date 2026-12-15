@@ -18,13 +18,16 @@ import {
   saveCloudProgress,
   saveCloudSolution,
   saveGuestProfile,
+  sendPasswordResetEmail,
   signInWithEmail,
   signInWithGoogle,
   signOutAccount,
   signUpWithEmail,
   subscribeAuthChanges,
+  updateAccountPassword,
   updateCloudProfileMeta,
   verifyEmailOtp,
+  verifyPasswordResetOtp,
 } from './services/profileService';
 import {
   AvatarId,
@@ -50,6 +53,7 @@ function PyRoverApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authBannerError, setAuthBannerError] = useState<string | null>(null);
   const [authBannerSuccess, setAuthBannerSuccess] = useState<string | null>(null);
+  const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(false);
 
   const [activeLevelId, setActiveLevelId] = useState<number>(() => {
     const guest = loadGuestProfile();
@@ -118,12 +122,15 @@ function PyRoverApp() {
     setConsoleEntries((prev) => [...prev, { id, text, kind }]);
   }, []);
 
-  // Handle email verification / OAuth redirect links cleanly on load
+  // Handle email verification / password recovery redirect links cleanly on load
   useEffect(() => {
     handleAuthRedirectCallback()
       .then((outcome) => {
         if (outcome.errorMessage) {
           setAuthBannerError(outcome.errorMessage);
+          setActiveView('profile');
+        } else if (outcome.isPasswordRecovery) {
+          setIsPasswordRecoveryMode(true);
           setActiveView('profile');
         } else if (outcome.verified) {
           setAuthBannerSuccess(
@@ -136,37 +143,43 @@ function PyRoverApp() {
 
   // Auth listener with proper readiness gate
   useEffect(() => {
-    const unsubscribe = subscribeAuthChanges(async (user) => {
-      if (!user) {
-        const guest = loadGuestProfile();
-        setProfile(guest);
-        return;
-      }
-      setAuthLoading(true);
-      setAuthBannerError(null);
-      try {
-        const cloud = await loadOrCreateCloudProfile(user, profileRef.current);
-        setProfile(cloud);
-        setActiveLevelId(cloud.currentLevelId);
-        setCodeByLevel((prev) => {
-          const merged = { ...prev };
-          Object.values(cloud.solutions).forEach((sol) => {
-            merged[sol.levelId] = sol.code;
-          });
-          return merged;
-        });
-      } catch (err) {
-        if (isSupabaseSchemaMissingError(err)) {
-          setAuthBannerError(
-            'Supabase tabloları henüz oluşturulmamış. Supabase SQL Editor bölümünde supabase/schema.sql dosyasını çalıştırıp sayfayı yenile; şimdilik yerel kayıtla devam edebilirsin.',
-          );
-        } else {
-          setAuthBannerError('Bulut profili yüklenirken bir sorun oluştu; yerel modda devam edebilirsin.');
+    const unsubscribe = subscribeAuthChanges(
+      async (user) => {
+        if (!user) {
+          const guest = loadGuestProfile();
+          setProfile(guest);
+          return;
         }
-      } finally {
-        setAuthLoading(false);
-      }
-    });
+        setAuthLoading(true);
+        setAuthBannerError(null);
+        try {
+          const cloud = await loadOrCreateCloudProfile(user, profileRef.current);
+          setProfile(cloud);
+          setActiveLevelId(cloud.currentLevelId);
+          setCodeByLevel((prev) => {
+            const merged = { ...prev };
+            Object.values(cloud.solutions).forEach((sol) => {
+              merged[sol.levelId] = sol.code;
+            });
+            return merged;
+          });
+        } catch (err) {
+          if (isSupabaseSchemaMissingError(err)) {
+            setAuthBannerError(
+              'Supabase tabloları henüz oluşturulmamış. Supabase SQL Editor bölümünde supabase/schema.sql dosyasını çalıştırıp sayfayı yenile; şimdilik yerel kayıtla devam edebilirsin.',
+            );
+          } else {
+            setAuthBannerError('Bulut profili yüklenirken bir sorun oluştu; yerel modda devam edebilirsin.');
+          }
+        } finally {
+          setAuthLoading(false);
+        }
+      },
+      () => {
+        setIsPasswordRecoveryMode(true);
+        setActiveView('profile');
+      },
+    );
     return unsubscribe;
   }, []);
 
@@ -610,11 +623,22 @@ function PyRoverApp() {
           profile={profile}
           authLoading={authLoading}
           isSupabaseMode={isSupabaseAuthMode}
+          isPasswordRecoveryMode={isPasswordRecoveryMode}
           onSignIn={handleSignInAction}
           onEmailSignIn={signInWithEmail}
           onEmailSignUp={signUpWithEmail}
           onVerifyEmailCode={verifyEmailOtp}
           onResendConfirmation={resendConfirmationEmail}
+          onSendPasswordReset={sendPasswordResetEmail}
+          onVerifyResetCode={async (email, code) => {
+            await verifyPasswordResetOtp(email, code);
+            setIsPasswordRecoveryMode(true);
+          }}
+          onUpdatePassword={async (nextPwd) => {
+            await updateAccountPassword(nextPwd);
+            setIsPasswordRecoveryMode(false);
+          }}
+          onCancelPasswordRecovery={() => setIsPasswordRecoveryMode(false)}
           onSignOut={handleSignOut}
           onSaveProfileMeta={handleSaveProfileMeta}
           onOpenLevel={selectLevel}

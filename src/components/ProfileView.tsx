@@ -4,6 +4,7 @@ import {
   Compass,
   Cpu,
   Hexagon,
+  KeyRound,
   LogIn,
   LogOut,
   Mail,
@@ -22,6 +23,7 @@ interface ProfileViewProps {
   profile: StudentProfile;
   authLoading: boolean;
   isSupabaseMode: boolean;
+  isPasswordRecoveryMode: boolean;
   onSignIn: () => void;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (
@@ -31,6 +33,10 @@ interface ProfileViewProps {
   ) => Promise<{ needsEmailConfirmation: boolean }>;
   onVerifyEmailCode: (email: string, code: string) => Promise<void>;
   onResendConfirmation: (email: string) => Promise<void>;
+  onSendPasswordReset: (email: string) => Promise<void>;
+  onVerifyResetCode: (email: string, code: string) => Promise<void>;
+  onUpdatePassword: (newPassword: string) => Promise<void>;
+  onCancelPasswordRecovery: () => void;
   onSignOut: () => void;
   onSaveProfileMeta: (meta: {
     displayName: string;
@@ -72,11 +78,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   authLoading,
   isSupabaseMode,
+  isPasswordRecoveryMode,
   onSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onVerifyEmailCode,
   onResendConfirmation,
+  onSendPasswordReset,
+  onVerifyResetCode,
+  onUpdatePassword,
+  onCancelPasswordRecovery,
   onSignOut,
   onSaveProfileMeta,
   onOpenLevel,
@@ -87,19 +98,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
-  // Supabase email/password & OTP verification form state
-  const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  // Supabase email/password, OTP verification & password reset state
+  const [authTab, setAuthTab] = useState<'login' | 'signup' | 'reset'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState(
     profile.displayName === 'Misafir Öğrenci' ? '' : profile.displayName,
   );
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [pendingVerifyKind, setPendingVerifyKind] = useState<'signup' | 'recovery'>('signup');
   const [verifyCode, setVerifyCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [emailAuthError, setEmailAuthError] = useState<string | null>(null);
   const [emailAuthNotice, setEmailAuthNotice] = useState<string | null>(null);
   const [emailAuthBusy, setEmailAuthBusy] = useState(false);
+
+  // New password form state (when password recovery link/code is verified)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordUpdateBusy, setPasswordUpdateBusy] = useState(false);
+  const [passwordUpdateError, setPasswordUpdateError] = useState<string | null>(null);
+  const [passwordUpdateSuccess, setPasswordUpdateSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -116,24 +135,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       if (authTab === 'login') {
         await onEmailSignIn(trimmedEmail, authPassword);
-      } else {
+      } else if (authTab === 'signup') {
         const res = await onEmailSignUp(
           trimmedEmail,
           authPassword,
           authName.trim() || 'PyRover Öğrencisi',
         );
         if (res.needsEmailConfirmation) {
+          setPendingVerifyKind('signup');
           setPendingVerifyEmail(trimmedEmail);
           setResendCooldown(60);
           setEmailAuthNotice(
             'Doğrulama e-postası gönderildi! Maildeki bağlantıya tıklayabilir ya da gelen 6 haneli kodu aşağıya girerek hesabını anında onaylayabilirsin.',
           );
         }
+      } else {
+        await onSendPasswordReset(trimmedEmail);
+        setPendingVerifyKind('recovery');
+        setPendingVerifyEmail(trimmedEmail);
+        setResendCooldown(60);
+        setEmailAuthNotice(
+          'Şifre sıfırlama e-postası gönderildi! Maildeki bağlantıya tıklayabilir ya da gelen 6 haneli kodu aşağıya girebilirsin.',
+        );
       }
     } catch (err) {
       const formatted = formatSupabaseAuthError(err);
       setEmailAuthError(formatted.message);
       if (formatted.unconfirmedEmail && trimmedEmail) {
+        setPendingVerifyKind('signup');
         setPendingVerifyEmail(trimmedEmail);
       }
     } finally {
@@ -148,7 +177,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setEmailAuthNotice(null);
     setEmailAuthBusy(true);
     try {
-      await onVerifyEmailCode(pendingVerifyEmail, verifyCode);
+      if (pendingVerifyKind === 'recovery') {
+        await onVerifyResetCode(pendingVerifyEmail, verifyCode);
+      } else {
+        await onVerifyEmailCode(pendingVerifyEmail, verifyCode);
+      }
       setPendingVerifyEmail(null);
       setVerifyCode('');
     } catch (err) {
@@ -165,16 +198,48 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setEmailAuthNotice(null);
     setEmailAuthBusy(true);
     try {
-      await onResendConfirmation(pendingVerifyEmail);
+      if (pendingVerifyKind === 'recovery') {
+        await onSendPasswordReset(pendingVerifyEmail);
+      } else {
+        await onResendConfirmation(pendingVerifyEmail);
+      }
       setResendCooldown(60);
       setEmailAuthNotice(
-        `${pendingVerifyEmail} adresine yeni doğrulama e-postası gönderildi. Spam/Gereksiz klasörünü de kontrol etmeyi unutma.`,
+        `${pendingVerifyEmail} adresine yeni e-posta gönderildi. Spam/Gereksiz klasörünü de kontrol etmeyi unutma.`,
       );
     } catch (err) {
       const formatted = formatSupabaseAuthError(err);
       setEmailAuthError(formatted.message);
     } finally {
       setEmailAuthBusy(false);
+    }
+  };
+
+  const handleNewPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordUpdateError(null);
+    setPasswordUpdateSuccess(null);
+
+    if (newPassword.length < 6) {
+      setPasswordUpdateError('Yeni şifren en az 6 karakter olmalıdır.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordUpdateError('Girdiğin şifreler birbiriyle eşleşmiyor.');
+      return;
+    }
+
+    setPasswordUpdateBusy(true);
+    try {
+      await onUpdatePassword(newPassword);
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordUpdateSuccess('Şifren başarıyla güncellendi! Artık yeni şifrenle giriş yapabilirsin.');
+    } catch (err) {
+      const formatted = formatSupabaseAuthError(err);
+      setPasswordUpdateError(formatted.message);
+    } finally {
+      setPasswordUpdateBusy(false);
     }
   };
 
@@ -256,17 +321,103 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Supabase Account Sign-In / Registration Card */}
+        {/* Password Recovery — Set New Password Card */}
+        {isSupabaseMode && (isPasswordRecoveryMode || passwordUpdateSuccess) && (
+          <section className="bg-white border border-blue-200 rounded-xl p-6">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Yeni Şifre Belirle</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    PyRover Akademi hesabın için yeni bir şifre belirle.
+                  </p>
+                </div>
+              </div>
+              {isPasswordRecoveryMode && (
+                <button
+                  type="button"
+                  onClick={onCancelPasswordRecovery}
+                  className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Kapat
+                </button>
+              )}
+            </div>
+
+            {isPasswordRecoveryMode && (
+              <form
+                onSubmit={handleNewPasswordSubmit}
+                className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+              >
+                <div>
+                  <label htmlFor="new-password" className="block text-xs font-medium text-slate-700 mb-1">
+                    Yeni Şifre
+                  </label>
+                  <input
+                    id="new-password"
+                    type="password"
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="En az 6 karakter"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    required
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="confirm-new-password"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Yeni Şifre (Tekrar)
+                  </label>
+                  <input
+                    id="confirm-new-password"
+                    type="password"
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Şifreni tekrar yaz"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    required
+                  />
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={passwordUpdateBusy}
+                    className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{passwordUpdateBusy ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {passwordUpdateError && (
+              <p className="mt-3 text-xs text-red-700 font-medium">{passwordUpdateError}</p>
+            )}
+            {passwordUpdateSuccess && (
+              <p className="mt-3 text-xs text-emerald-700 font-medium">{passwordUpdateSuccess}</p>
+            )}
+          </section>
+        )}
+
+        {/* Supabase Account Sign-In / Registration / Password Reset Card */}
         {profile.isGuest && isSupabaseMode && (
           <section className="bg-white border border-slate-200 rounded-xl p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Öğrenci Hesabı ile Bulut Kaydı</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  İlerlemeni, rozetlerini ve ortak puan tablosu sıranı buluta kaydetmek için giriş yap veya hesap oluştur.
+                  İlerlemeni, rozetlerini ve ortak puan tablosu sıranı buluta kaydetmek için giriş yap, hesap oluştur veya şifreni sıfırla.
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start flex-wrap">
                 <button
                   type="button"
                   onClick={() => {
@@ -297,10 +448,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 >
                   Hesap Oluştur
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('reset');
+                    setEmailAuthError(null);
+                    setEmailAuthNotice(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    authTab === 'reset'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Şifremi Unuttum
+                </button>
               </div>
             </div>
 
-            <form onSubmit={handleEmailAuthSubmit} className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <form
+              onSubmit={handleEmailAuthSubmit}
+              className={`mt-4 grid grid-cols-1 ${authTab === 'reset' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3 items-end`}
+            >
               {authTab === 'signup' && (
                 <div>
                   <label htmlFor="auth-name" className="block text-xs font-medium text-slate-700 mb-1">
@@ -334,21 +503,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 />
               </div>
 
-              <div>
-                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 mb-1">
-                  Şifre
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  minLength={6}
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder="En az 6 karakter"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                  required
-                />
-              </div>
+              {authTab !== 'reset' && (
+                <div>
+                  <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 mb-1">
+                    Şifre
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    minLength={6}
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="En az 6 karakter"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    required
+                  />
+                </div>
+              )}
 
               <div className={`flex items-center gap-2 ${authTab === 'signup' ? 'sm:col-span-3 justify-end' : ''}`}>
                 <button
@@ -356,13 +527,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   disabled={emailAuthBusy || authLoading}
                   className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <LogIn className="w-4 h-4" />
+                  {authTab === 'reset' ? <KeyRound className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
                   <span>
                     {emailAuthBusy
                       ? 'İşleniyor...'
                       : authTab === 'login'
                         ? 'E-posta ile Giriş Yap'
-                        : 'Ücretsiz Hesap Oluştur'}
+                        : authTab === 'signup'
+                          ? 'Ücretsiz Hesap Oluştur'
+                          : 'Sıfırlama Maili Gönder'}
                   </span>
                 </button>
               </div>
@@ -375,17 +548,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <p className="mt-3 text-xs text-emerald-700 font-medium">{emailAuthNotice}</p>
             )}
 
-            {/* Inline 6-digit Email Verification & Resend Box */}
+            {/* Inline 6-digit Email Verification / Password Reset OTP Box */}
             {pendingVerifyEmail && (
               <div className="mt-4 pt-4 border-t border-slate-200 bg-slate-50/80 -mx-6 px-6 pb-1 rounded-b-xl">
                 <div className="flex items-start gap-2.5">
                   <Mail className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-semibold text-slate-900">
-                      E-posta Doğrulaması: <span className="font-mono text-blue-700">{pendingVerifyEmail}</span>
+                      {pendingVerifyKind === 'recovery' ? 'Şifre Sıfırlama Kodu:' : 'E-posta Doğrulaması:'}{' '}
+                      <span className="font-mono text-blue-700">{pendingVerifyEmail}</span>
                     </div>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Gelen kutundaki doğrulama bağlantısına tıkla veya maildeki 6 haneli kodu aşağıya yazarak hesabını doğrula.
+                      {pendingVerifyKind === 'recovery'
+                        ? 'Gelen kutundaki şifre sıfırlama bağlantısına tıkla veya maildeki 6 haneli kodu aşağıya gir.'
+                        : 'Gelen kutundaki doğrulama bağlantısına tıkla veya maildeki 6 haneli kodu aşağıya yazarak hesabını doğrula.'}
                     </p>
 
                     <form onSubmit={handleVerifyOtpSubmit} className="mt-3 flex flex-wrap items-center gap-2">
@@ -416,7 +592,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <span>
                           {resendCooldown > 0
                             ? `Tekrar Gönder (${resendCooldown}s)`
-                            : 'Doğrulama Mailini Tekrar Gönder'}
+                            : 'Maili Tekrar Gönder'}
                         </span>
                       </button>
                     </form>
